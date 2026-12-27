@@ -1,0 +1,7 @@
+Metadata-Version: 2.4
+Name: research-system
+Version: 0.1.0
+Summary: A small research gathering and source-grounded questioning harness
+Requires-Python: >=3.11
+Provides-Extra: paperqa
+Requires-Dist: paper-qa>=5; extra == "paperqa"

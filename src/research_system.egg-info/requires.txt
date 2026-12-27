@@ -1,0 +1,3 @@
+
+[paperqa]
+paper-qa>=5

@@ -1,0 +1,2 @@
+[console_scripts]
+research-system = research_system.cli:main

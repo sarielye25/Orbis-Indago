@@ -119,10 +119,14 @@ def safe_filename(value: str, fallback: str = "source") -> str:
 
 
 def summarize_subject(subject: str) -> str:
+    url_topics = re.findall(r"https?://[^\s/]+/([^\s/?#]+)", subject, flags=re.I)
     text = re.sub(r"https?://\S+", "", subject, flags=re.I)
     text = re.sub(r"\b(based on|please|search for|find|look for|gather|collect)\b", " ", text, flags=re.I)
     text = re.sub(r"\b(papers?|blogs?|github repos?(itories)?|repositories|reports?)\b", " ", text, flags=re.I)
-    text = re.sub(r"\b(and|or|other|this)\b", " ", text, flags=re.I)
+    text = re.sub(r"\b(and|or|other|this|webpage|closely|related)\b", " ", text, flags=re.I)
     text = re.sub(r"[^A-Za-z0-9 ]+", " ", text)
     text = re.sub(r"\s+", " ", text).strip(" ,.;:-")
-    return " ".join(text.split()[:10]) or "research topic"
+    words = text.split()[:8]
+    if url_topics:
+        words = [re.sub(r"[-_]+", " ", url_topics[0])] + words
+    return " ".join(dict.fromkeys(words)) or "research topic"

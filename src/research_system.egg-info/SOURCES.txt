@@ -21,5 +21,6 @@ tests/test_deep_research.py
 tests/test_failure_artifacts.py
 tests/test_paperqa_adapter.py
 tests/test_retrieval.py
+tests/test_service_health.py
 tests/test_sources.py
 tests/test_workspace.py

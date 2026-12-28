@@ -16,7 +16,12 @@ def test_create_run_has_stable_manifest(tmp_path):
 
 def test_subject_summary_removes_url_and_instructions():
     title = summarize_subject("https://danijar.com/dreamer3 based on this project, please search for other papers and blogs")
-    assert title == "project"
+    assert title == "dreamer3 project"
+
+
+def test_subject_summary_keeps_url_topic():
+    title = summarize_subject("https://danijar.com/dreamer3 search for related robotics papers")
+    assert title.startswith("dreamer3")
 
 
 def test_session_feature_and_custom_title(tmp_path):

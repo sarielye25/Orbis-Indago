@@ -68,6 +68,14 @@ class LangGraphOpenDeepResearch:
         result = self._request("POST", f"/threads/{thread_id}/runs/wait", payload)
         return self._extract_text(result)
 
+    def health(self) -> tuple[bool, str]:
+        try:
+            request = urllib.request.Request(self.base_url + "/ok", method="GET")
+            with urllib.request.urlopen(request, timeout=5) as response:
+                return True, f"Open Deep Research service is available ({response.status})"
+        except Exception as exc:
+            return False, f"Open Deep Research service unavailable at {self.base_url}: {exc}"
+
     def _request(self, method: str, path: str, payload: dict) -> dict:
         request = urllib.request.Request(
             self.base_url + path,

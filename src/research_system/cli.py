@@ -171,13 +171,11 @@ def tui(args: argparse.Namespace) -> int:
     if not subject or subject.lower() in {"quit", "exit"}:
         return 0
     feature = "research"
-    suggested_title = f"A research about {subject}"
-    title = suggested_title
     gather_args = argparse.Namespace(
         workspace=args.workspace,
         subject=subject,
         feature=feature,
-        title=title,
+        title=None,
         seed_url=[],
         search=False,
         deep_research=False,
@@ -185,6 +183,12 @@ def tui(args: argparse.Namespace) -> int:
         limit=8,
     )
     print("Searching online and collecting sources...")
+    service = LangGraphOpenDeepResearch()
+    healthy, health_message = service.health()
+    if not healthy:
+        print(health_message)
+        print("Start the service with: .\\scripts\\start-open-deep-research.ps1")
+        return 1
     gather(gather_args)
     workspace = _workspace(args.workspace)
     runs = sorted(workspace.runs_dir.iterdir(), key=lambda path: path.stat().st_mtime, reverse=True)

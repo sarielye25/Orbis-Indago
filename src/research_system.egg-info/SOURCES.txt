@@ -15,6 +15,7 @@ src/research_system.egg-info/dependency_links.txt
 src/research_system.egg-info/entry_points.txt
 src/research_system.egg-info/requires.txt
 src/research_system.egg-info/top_level.txt
+tests/test_cli_commands.py
 tests/test_context_boundary.py
 tests/test_deep_research.py
 tests/test_failure_artifacts.py

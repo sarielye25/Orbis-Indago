@@ -1,6 +1,6 @@
 import json
 
-from research_system.workspace import Workspace
+from research_system.workspace import Workspace, summarize_subject
 
 
 def test_create_run_has_stable_manifest(tmp_path):
@@ -12,6 +12,11 @@ def test_create_run_has_stable_manifest(tmp_path):
     assert (run.directory / "conversations").is_dir()
     assert run.title == "A research about heuristic learning"
     assert (run.directory / "session.json").is_file()
+
+
+def test_subject_summary_removes_url_and_instructions():
+    title = summarize_subject("https://danijar.com/dreamer3 based on this project, please search for other papers and blogs")
+    assert title == "project"
 
 
 def test_session_feature_and_custom_title(tmp_path):

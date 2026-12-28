@@ -6,6 +6,8 @@ import re
 import shlex
 import subprocess
 import urllib.request
+import urllib.error
+import time
 import uuid
 from dataclasses import dataclass
 
@@ -73,8 +75,17 @@ class LangGraphOpenDeepResearch:
             headers={"Content-Type": "application/json"},
             method=method,
         )
-        with urllib.request.urlopen(request, timeout=900) as response:
-            return json.loads(response.read().decode("utf-8"))
+        last_error = None
+        for attempt in range(3):
+            try:
+                with urllib.request.urlopen(request, timeout=900) as response:
+                    return json.loads(response.read().decode("utf-8"))
+            except urllib.error.HTTPError as exc:
+                last_error = exc
+                if exc.code not in {502, 503, 504} or attempt == 2:
+                    raise
+                time.sleep(2 ** attempt)
+        raise last_error
 
     @staticmethod
     def _extract_text(payload: object) -> str:

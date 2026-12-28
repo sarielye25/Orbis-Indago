@@ -28,7 +28,7 @@ class Workspace:
         for name in ("sources", "derived", "retrieval", "conversations"):
             (directory / name).mkdir()
         created_at = utc_now()
-        session_title = title.strip() if title and title.strip() else f"A {feature} about {subject}"
+        session_title = title.strip() if title and title.strip() else f"A {feature} about {summarize_subject(subject)}"
         run = ResearchRun(run_id, subject, directory, created_at, feature, session_title)
         self.write_manifest(run, [])
         self.write_context(run, [])
@@ -44,7 +44,7 @@ class Workspace:
             raise FileNotFoundError(f"Research run not found: {run_id}")
         data = json.loads(manifest.read_text(encoding="utf-8"))
         feature = data.get("feature", "research")
-        title = data.get("title", f"A {feature} about {data['subject']}")
+        title = data.get("title", f"A {feature} about {summarize_subject(data['subject'])}")
         return ResearchRun(run_id, data["subject"], directory, data["created_at"], feature, title)
 
     def write_session(self, run: ResearchRun) -> None:
@@ -116,3 +116,13 @@ class Workspace:
 def safe_filename(value: str, fallback: str = "source") -> str:
     cleaned = re.sub(r"[^A-Za-z0-9._-]+", "-", value).strip("-.")
     return cleaned[:100] or fallback
+
+
+def summarize_subject(subject: str) -> str:
+    text = re.sub(r"https?://\S+", "", subject, flags=re.I)
+    text = re.sub(r"\b(based on|please|search for|find|look for|gather|collect)\b", " ", text, flags=re.I)
+    text = re.sub(r"\b(papers?|blogs?|github repos?(itories)?|repositories|reports?)\b", " ", text, flags=re.I)
+    text = re.sub(r"\b(and|or|other|this)\b", " ", text, flags=re.I)
+    text = re.sub(r"[^A-Za-z0-9 ]+", " ", text)
+    text = re.sub(r"\s+", " ", text).strip(" ,.;:-")
+    return " ".join(text.split()[:10]) or "research topic"

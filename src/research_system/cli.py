@@ -110,7 +110,11 @@ def chat(args: argparse.Namespace) -> int:
             for source in sources:
                 print(f"- {source.title} [{source.source_type}] {source.local_path} ({source.status})")
             continue
-        if command == "/question":
+        if command.startswith("/question "):
+            question = question[len("/question "):].strip()
+            if not question:
+                continue
+        elif command == "/question":
             try:
                 question = input("question> ").strip()
             except EOFError:
@@ -188,7 +192,16 @@ def tui(args: argparse.Namespace) -> int:
         print("No research run was created.")
         return 1
     run_id = runs[0].name
-    print("\nSources are ready. Ask questions about the collected material.\n")
+    latest = workspace.get_run(run_id)
+    search_data = json.loads((latest.directory / "search.json").read_text(encoding="utf-8"))
+    if search_data.get("status") != "completed":
+        print("\nResearch did not complete. Fix the research service and retry.\n")
+        return 1
+    report = latest.directory / "derived" / "open-deep-research-report.md"
+    if report.is_file():
+        print("\nResearch result:\n")
+        print(report.read_text(encoding="utf-8"))
+    print("\nSources are ready. Use /question <your question> to ask about the collected material.\n")
     return chat(argparse.Namespace(workspace=args.workspace, run_id=run_id, paperqa=False))
 
 

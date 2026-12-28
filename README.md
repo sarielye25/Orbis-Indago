@@ -26,7 +26,7 @@ Start the terminal research workflow. Running `research-system` without a subcom
 research-system tui
 ```
 
-The terminal displays the research-system logo, asks for a subject and optional starting URL, creates a run, and opens questioning in the same terminal.
+The terminal displays the research-system logo, accepts one natural-language research request, creates a run, and opens questioning in the same terminal. Include starting URLs directly in the request when you have them.
 
 Each session uses the research feature and has a serious title. The default title follows the form `A research about <topic>`. Session metadata is stored in `session.json` inside the run folder.
 

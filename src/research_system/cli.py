@@ -166,16 +166,15 @@ def tui(args: argparse.Namespace) -> int:
     subject = input("subject> ").strip()
     if not subject or subject.lower() in {"quit", "exit"}:
         return 0
-    seed = input("starting URL (optional)> ").strip()
     feature = "research"
     suggested_title = f"A research about {subject}"
-    title = input(f"session name [{suggested_title}]> ").strip() or suggested_title
+    title = suggested_title
     gather_args = argparse.Namespace(
         workspace=args.workspace,
         subject=subject,
         feature=feature,
         title=title,
-        seed_url=[seed] if seed else [],
+        seed_url=[],
         search=False,
         deep_research=False,
         deep_research_api=True,

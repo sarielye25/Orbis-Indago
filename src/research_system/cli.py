@@ -83,16 +83,46 @@ def chat(args: argparse.Namespace) -> int:
             paperqa = PaperQARetriever(run.directory)
         except RuntimeError as exc:
             print(f"PaperQA unavailable: {exc}")
-    print(f"Research run: {run.run_id}")
-    print(f"Session: {run.title}")
-    print("Type 'exit' to leave.")
+    print("Use /question to ask about the research, or /help for commands.")
     while True:
         try:
             question = input("question> ").strip()
         except EOFError:
             break
-        if question.lower() in {"exit", "quit"}:
+        command = question.lower()
+        if command in {"exit", "quit", "/quit", "/exit"}:
             break
+        if command == "/help":
+            print("/session  show this session's metadata")
+            print("/sources  list collected sources")
+            print("/help     show commands")
+            print("/quit     leave the conversation")
+            continue
+        if command == "/session":
+            print(f"Feature: {run.feature}")
+            print(f"Subject: {run.subject}")
+            print(f"Created: {run.created_at}")
+            continue
+        if command == "/sources":
+            sources = workspace.read_sources(run)
+            if not sources:
+                print("No sources have been collected.")
+            for source in sources:
+                print(f"- {source.title} [{source.source_type}] {source.local_path} ({source.status})")
+            continue
+        if command == "/question":
+            try:
+                question = input("question> ").strip()
+            except EOFError:
+                break
+            if not question:
+                continue
+        elif question.startswith("/"):
+            print("Unknown command. Use /help to see available commands.")
+            continue
+        else:
+            print("Use /question to ask about the research.")
+            continue
         messages.append({"role": "user", "content": question, "created_at": utc_now()})
         if paperqa:
             try:
@@ -137,11 +167,8 @@ def tui(args: argparse.Namespace) -> int:
     if not subject or subject.lower() in {"quit", "exit"}:
         return 0
     seed = input("starting URL (optional)> ").strip()
-    feature = input("feature [research/chat]> ").strip().lower() or "research"
-    if feature not in Workspace.FEATURES:
-        print(f"Unknown feature '{feature}'. Using research.")
-        feature = "research"
-    suggested_title = f"A {feature} about {subject}"
+    feature = "research"
+    suggested_title = f"A research about {subject}"
     title = input(f"session name [{suggested_title}]> ").strip() or suggested_title
     gather_args = argparse.Namespace(
         workspace=args.workspace,
@@ -151,9 +178,10 @@ def tui(args: argparse.Namespace) -> int:
         seed_url=[seed] if seed else [],
         search=False,
         deep_research=False,
-        deep_research_api=False,
+        deep_research_api=True,
         limit=8,
     )
+    print("Searching online and collecting sources...")
     gather(gather_args)
     workspace = _workspace(args.workspace)
     runs = sorted(workspace.runs_dir.iterdir(), key=lambda path: path.stat().st_mtime, reverse=True)
@@ -161,8 +189,7 @@ def tui(args: argparse.Namespace) -> int:
         print("No research run was created.")
         return 1
     run_id = runs[0].name
-    print(f"\nRun created: {run_id}")
-    print("Ask questions about the collected material. Type 'exit' to leave.\n")
+    print("\nSources are ready. Ask questions about the collected material.\n")
     return chat(argparse.Namespace(workspace=args.workspace, run_id=run_id, paperqa=False))
 
 
@@ -177,9 +204,6 @@ def main() -> int:
     gather_parser.add_argument("--feature", choices=Workspace.FEATURES, default="research")
     gather_parser.add_argument("--title")
     gather_parser.add_argument("--seed-url", action="append", default=[])
-    gather_parser.add_argument("--search", action="store_true")
-    gather_parser.add_argument("--deep-research", action="store_true")
-    gather_parser.add_argument("--deep-research-api", action="store_true")
     gather_parser.add_argument("--limit", type=int, default=8)
     gather_parser.set_defaults(handler=gather)
     chat_parser = commands.add_parser("chat")

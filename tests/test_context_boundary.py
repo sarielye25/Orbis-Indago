@@ -12,7 +12,7 @@ def test_chat_persists_question_and_evidence_fallback(tmp_path, monkeypatch, cap
     source = run.directory / "sources" / "notes.md"
     source.write_text("Heuristic learning updates policy code from feedback.", encoding="utf-8")
     workspace.write_manifest(run, [SourceRecord("Notes", "https://example.com", "web", "sources/notes.md", "now", "downloaded")])
-    answers = iter(["What updates policy code?", "exit"])
+    answers = iter(["/question", "What updates policy code?", "exit"])
     monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
     chat(type("Args", (), {"workspace": str(tmp_path), "run_id": run.run_id, "paperqa": False})())
     output = capsys.readouterr().out

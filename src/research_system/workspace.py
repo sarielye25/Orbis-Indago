@@ -9,7 +9,7 @@ from .models import ResearchRun, SourceRecord, utc_now
 
 
 class Workspace:
-    FEATURES = ("chat", "research")
+    FEATURES = ("research",)
 
     def __init__(self, root: Path):
         self.root = root.resolve()

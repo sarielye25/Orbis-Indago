@@ -28,7 +28,9 @@ research-system tui
 
 The terminal displays the research-system logo, asks for a subject and optional starting URL, creates a run, and opens questioning in the same terminal.
 
-Each session has a fixed feature label and a serious title. The default title follows the form `A research about <topic>`. The terminal lets you choose `research` or `chat` and edit the proposed title before the session starts. Session metadata is stored in `session.json` inside the run folder.
+Each session uses the research feature and has a serious title. The default title follows the form `A research about <topic>`. Session metadata is stored in `session.json` inside the run folder.
+
+After collection, use `/question` to explicitly enter a research question. Other available commands include `/sources`, `/session`, `/help`, and `/quit`.
 
 Create a research run from a starting URL.
 
@@ -48,7 +50,7 @@ Use PaperQA2 for the conversation when the optional dependency and model credent
 research-system chat <run-id> --paperqa
 ```
 
-The Open Deep Research adapter expects `OPEN_DEEP_RESEARCH_COMMAND` to point to a command that accepts the subject and prints JSON containing source objects with `title` and `url` fields. The adapter is deliberately separate from source downloading and run storage.
+The current user-facing workflow is deep research through the local Open Deep Research service. The adapter is deliberately separate from source downloading and run storage.
 
 The setup script clones the upstream LangChain Open Deep Research integration under `integrations/open_deep_research` and creates its separate environment. Set it up once with:
 
@@ -64,10 +66,10 @@ After adding model and search credentials to `integrations/open_deep_research/.e
 
 The service listens on `http://127.0.0.1:2024`. The core harness can use its LangGraph adapter without taking ownership of the upstream project's dependency environment.
 
-Run a gathering session through the service with:
+Run a deep-research session through the service with:
 
 ```powershell
-research-system gather "reinforcement learning in robotics" --deep-research-api
+research-system gather "reinforcement learning in robotics"
 ```
 
 This saves the generated report in the run's `derived/` folder, extracts URLs from the report for provenance collection, and leaves the original run available for PaperQA questioning.

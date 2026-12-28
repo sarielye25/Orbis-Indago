@@ -16,10 +16,10 @@ def test_create_run_has_stable_manifest(tmp_path):
 
 def test_session_feature_and_custom_title(tmp_path):
     workspace = Workspace(tmp_path)
-    run = workspace.create_run("reinforcement learning", feature="chat", title="A chat about reinforcement learning")
+    run = workspace.create_run("reinforcement learning", feature="research", title="A research about reinforcement learning")
     loaded = workspace.get_run(run.run_id)
-    assert loaded.feature == "chat"
-    assert loaded.title == "A chat about reinforcement learning"
+    assert loaded.feature == "research"
+    assert loaded.title == "A research about reinforcement learning"
 
 
 def test_missing_run_is_explicit(tmp_path):

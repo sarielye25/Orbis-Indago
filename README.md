@@ -58,6 +58,10 @@ research-system tui
 
 The catalog corpus contains available abstracts and repository descriptions. Use a starting URL to save a public page or PDF. Questioning retrieves passages from the saved corpus and can use a configured model to summarize them. SJTU authentication and subscription full-text access are deferred.
 
+With `ego-browser` on your PATH, Indago follows the first and corresponding authors of up to three selected papers, with a maximum of five authors per search batch. It browses public project pages, research sites, and GitHub for linked material. Open-access PDFs, relevant write-ups, and repository records are saved in the run's `sources` directory. `/sources` and the research report end with the authors searched and the links found for each one.
+
+Set `TAVILY_API_KEY` in the shell that launches Indago to use Tavily for discovering author homepages, write-ups, and repositories. Ego Lite opens and verifies the candidate pages. With no key, Indago uses its existing browser search. If a configured Tavily search fails, Indago checks known links and marks the follow-up incomplete. Search adapters live in `src/research_system/web_search.py`.
+
 Create a research run from a starting URL.
 
 ```powershell

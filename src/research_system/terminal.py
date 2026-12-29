@@ -265,7 +265,7 @@ class ResearchTerminal:
                 ),
                 Window(height=1),
                 ConditionalContainer(
-                    HSplit([Window(FormattedTextControl(self._working), height=1), Window(height=2)]),
+                    HSplit([Window(FormattedTextControl(self._working), height=1), Window(height=1)]),
                     filter=Condition(lambda: self.work_started is not None),
                 ),
                 self.composer,

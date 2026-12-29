@@ -181,8 +181,8 @@ def test_terminal_shows_live_work_and_elapsed_time(tmp_path, interrupt):
                         if any("Working (" in row for row in rows):
                             break
                         await asyncio.sleep(0.02)
-                    assert "Working (" in rows[-3]
-                    assert all(not row.strip() for row in rows[-2:])
+                    assert "Working (" in rows[-2]
+                    assert not rows[-1].strip()
                     for message, color in (
                         ("- Planning the search.", "8ab4f8"),
                         ("- Assigned arXiv.", "fb8c00"),

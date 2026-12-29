@@ -31,6 +31,8 @@ class EvidenceItem:
     source_type: str
     summary: str = ""
     task_id: str = ""
+    authors: tuple[dict, ...] = ()
+    pdf_url: str = ""
 
 
 @dataclass(frozen=True)

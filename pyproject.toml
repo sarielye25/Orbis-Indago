@@ -18,5 +18,8 @@ paperqa = ["paper-qa>=5"]
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+research_system = ["author_browser.js"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

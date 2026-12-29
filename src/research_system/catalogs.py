@@ -12,6 +12,8 @@ import httpx
 
 from .orchestration import AgentResult, EvidenceItem, ResearchTask
 
+ARXIV_REQUEST_INTERVAL = 3.0
+
 
 def normalized(text: str) -> str:
     return "".join(re.findall(r"\w+", text.casefold()))
@@ -24,6 +26,8 @@ class CatalogSpecialist:
         self.limit = limit
         self.pages_read = 0
         self.refine = refine
+        self._last_arxiv_request: float | None = None
+        self._arxiv_lock = asyncio.Lock()
         self.responsibility = {
             "arxiv": "Find preprints and abstracts",
             "nature": "Find Nature Portfolio journal metadata through Crossref",
@@ -49,7 +53,15 @@ class CatalogSpecialist:
         return AgentResult(task.task_id, self.name, "completed", tuple(evidence))
 
     async def get(self, url: str, *, headers: dict[str, str] | None = None, **params) -> httpx.Response:
-        response = await self.client.get(url, params=params, headers=headers)
+        if self.name == "arxiv":
+            async with self._arxiv_lock:
+                loop = asyncio.get_running_loop()
+                if self._last_arxiv_request is not None:
+                    await asyncio.sleep(max(0, ARXIV_REQUEST_INTERVAL - (loop.time() - self._last_arxiv_request)))
+                self._last_arxiv_request = loop.time()
+                response = await self.client.get(url, params=params, headers=headers)
+        else:
+            response = await self.client.get(url, params=params, headers=headers)
         response.raise_for_status()
         self.pages_read += 1
         return response
@@ -57,6 +69,7 @@ class CatalogSpecialist:
     async def search(self, task: ResearchTask) -> list[EvidenceItem]:
         query = task.query.replace('"', "")
         terms = normalized(query)
+        metadata = {}
         if self.name == "arxiv":
             expression = (
                 " OR ".join(f'ti:"{title}"' for title in task.target.split("|"))
@@ -75,6 +88,15 @@ class CatalogSpecialist:
                 (node.findtext("{*}title"), node.findtext("{*}id"), node.findtext("{*}summary"))
                 for node in root.findall("{*}entry")
             ]
+            for node in root.findall("{*}entry"):
+                author_nodes = node.findall("{*}author")
+                authors = tuple({"name": author.findtext("{*}name", ""),
+                                 "position": "first" if index == 0 else "last" if index == len(author_nodes) - 1 else "middle",
+                                 "affiliations": [a.text for a in author.findall("{*}affiliation") if a.text]}
+                                for index, author in enumerate(author_nodes))
+                pdf = next((link.get("href", "") for link in node.findall("{*}link")
+                            if link.get("title") == "pdf"), "")
+                metadata[node.findtext("{*}id")] = (authors, pdf)
         elif self.name == "nature":
             response = await self.get(
                 "https://api.crossref.org/works",
@@ -99,6 +121,18 @@ class CatalogSpecialist:
                     (position, word) for word, indexes in positions.items() for position in indexes
                 ))
                 rows.append((item.get("display_name"), item.get("doi") or item.get("id"), abstract))
+                authors = tuple({"name": (a.get("author") or {}).get("display_name", ""),
+                                 "id": (a.get("author") or {}).get("id"),
+                                 "orcid": (a.get("author") or {}).get("orcid"),
+                                 "position": a.get("author_position"),
+                                 "corresponding": a.get("is_corresponding", False),
+                                 "affiliations": [i["display_name"] for i in a.get("institutions", [])
+                                                  if i.get("display_name")]}
+                                for a in item.get("authorships", []))
+                locations = [item.get("best_oa_location"), *(item.get("locations") or [])]
+                pdf = next((loc["pdf_url"] for loc in locations
+                            if loc and loc.get("is_oa") and loc.get("pdf_url")), "")
+                metadata[item.get("doi") or item.get("id")] = (authors, pdf)
         else:
             github_query = terms if re.fullmatch(r"\w+[\s-]+v\d+", query, re.I) else query
             response = await self.get(
@@ -112,7 +146,7 @@ class CatalogSpecialist:
             EvidenceItem(
                 " ".join(title.split())[:400], url.replace("http://arxiv.org/", "https://arxiv.org/"),
                 self.name, " ".join(re.sub(r"<[^>]+>", " ", summary or "").split())[:4000],
-                task.task_id,
+                task.task_id, *metadata.get(url, ((), "")),
             )
             for title, url, summary in rows if title and url
         ]

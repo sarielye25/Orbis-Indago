@@ -107,11 +107,17 @@ class ResearchChat:
         if command == "/feature":
             return f"Feature: {run.feature}"
         if command == "/sources":
+            from .authors import author_lines, load_author_results
+
             sources = workspace.read_sources(run)
-            return "\n".join(
+            lines = [
                 f"- {source.title} [{source.source_type}] {source.local_path} ({source.status})"
                 for source in sources
-            ) or "No sources have been collected."
+            ]
+            authors = load_author_results(run)
+            if authors:
+                lines.extend(["", "Relevant authors", *author_lines(authors)])
+            return "\n".join(lines) or "No sources have been collected."
         if command.startswith("/") and command.split()[0] not in {"/question", "/search"}:
             return "Unknown command. Use /help to see available commands."
         return asyncio.run(self.turn(question))

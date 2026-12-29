@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from .authors import author_lines, follow_authors, load_author_results
 from .bus import ResearchMessage, ResearchMessageBus
 from .catalogs import CatalogSpecialist, normalized
 from .models import ResearchRun, SourceRecord, utc_now
@@ -72,6 +73,12 @@ async def search_group(bus, registry, task, agents, progress):
         await dispatch_once(lane, registry)
         response = await lane.consume_outbound()
         result = response.payload["result"]
+        for item in result.evidence:
+            if item.authors:
+                bus.record(ResearchMessage("research.paper.authors", {
+                    "agent": result.agent, "paper": item.title, "url": item.url,
+                    "pdf_url": item.pdf_url, "authors": list(item.authors),
+                }, task.task_id))
         await bus.publish_outbound(ResearchMessage(
             "research.result", {"agent": agent, "status": result.status,
                                 "evidence_count": len(result.evidence), "error": result.error},
@@ -101,10 +108,12 @@ async def search_group(bus, registry, task, agents, progress):
                 and (not titles or normalized(item.title) in titles)
             )
             results.append(replace(result, evidence=evidence))
-            progress(
-                f"{result.agent} returned {len(evidence)} usable records."
-                if result.status == "completed" else f"{result.agent} search failed."
-            )
+            if result.status == "completed":
+                progress(f"{result.agent} returned {len(evidence)} usable records.")
+            elif result.agent == "arxiv" and "429" in (result.error or "")[:40]:
+                progress("arXiv rate limited the search (HTTP 429).")
+            else:
+                progress(f"{result.agent} search failed.")
             if titles and evidence:
                 bus.record(ResearchMessage(
                     "research.accepted", {"agent": result.agent, "reason": "exact title match"},
@@ -184,6 +193,7 @@ async def collect(
     seed_urls: list[str] | None = None,
     progress: Callable[[str], None] | None = None,
     groups=None, extend: bool = False, refine=None,
+    author_browser=None,
 ) -> str:
     if progress is None:
         progress = lambda _message: None
@@ -248,6 +258,7 @@ async def collect(
     })
     workspace.write_manifest(run, sources)
     unresolved = []
+    papers = {}
     async with httpx.AsyncClient(
         timeout=10, headers={"User-Agent": "Orbis-Indago/0.1"}, transport=transport,
     ) as client:
@@ -271,7 +282,16 @@ async def collect(
             for result in results:
                 for item in result.evidence:
                     key = source_key(item)
+                    if item.authors:
+                        previous = papers.get(key)
+                        if previous is None or item.source_type == "openalex":
+                            papers[key] = replace(item, pdf_url=item.pdf_url or (previous.pdf_url if previous else ""))
+                        elif not previous.pdf_url and item.pdf_url:
+                            papers[key] = replace(previous, pdf_url=item.pdf_url)
                     if key in evidence or key in inherited:
+                        if key in papers and key in evidence:
+                            paper = papers[key]
+                            evidence[key] = replace(evidence[key], authors=paper.authors, pdf_url=paper.pdf_url)
                         continue
                     evidence[key] = item
                     name = hashlib.sha256(key.encode()).hexdigest()[:16]
@@ -318,6 +338,20 @@ async def collect(
                 bus.write_trace(run.directory / "derived" / "agent-communication.md",
                                 f"Task {task.task_id}", append=True)
 
+        authors = load_author_results(run)
+        if papers:
+            follow_up = ResearchMessageBus(trace=trace)
+            ranked_papers = sorted(papers.values(), key=lambda item: not any(
+                task.task_id == item.task_id and task.target for task, _ in groups
+            ))
+            if transport is None or author_browser is not None:
+                authors = await follow_authors(run, ranked_papers, sources, follow_up, progress, author_browser)
+                await save_paper_pdfs(run, ranked_papers[:3], sources, client)
+                workspace.write_manifest(run, sources)
+                if trace:
+                    follow_up.write_trace(run.directory / "derived" / "agent-communication.md",
+                                          "Author follow-up", append=True)
+
     status = "failed" if not any(source.status in {"downloaded", "recorded"} for source in sources) else (
         "partial" if unresolved else "completed"
     )
@@ -332,7 +366,33 @@ async def collect(
         lines.append(f"- {source.title} — <{source.url}> ([saved record](../{source.local_path}))")
     if unresolved:
         lines.extend(["", "Unresolved searches: " + ", ".join(unresolved)])
+    if authors:
+        lines.extend(["", "## Relevant authors", "", *author_lines(authors)])
     (run.directory / "derived" / "research-report.md").write_text(
         "\n".join(lines) + "\n", encoding="utf-8",
     )
     return status
+
+
+async def save_paper_pdfs(run, papers, sources, client):
+    known = {source.url for source in sources}
+    for paper in papers:
+        url = paper.pdf_url
+        if not url or url in known or not source_key(EvidenceItem(paper.title, url, "pdf")):
+            continue
+        path = f"sources/{hashlib.sha256(url.encode()).hexdigest()[:16]}.pdf"
+        try:
+            async with asyncio.timeout(15):
+                async with client.stream("GET", url, follow_redirects=True) as response:
+                    response.raise_for_status()
+                    pdf = bytearray()
+                    async for chunk in response.aiter_bytes():
+                        pdf.extend(chunk)
+                        if len(pdf) > 25_000_000:
+                            break
+            if len(pdf) <= 25_000_000 and pdf.startswith(b"%PDF-"):
+                (run.directory / path).write_bytes(pdf)
+                sources.append(SourceRecord(paper.title, url, "pdf", path, utc_now(), "downloaded"))
+                known.add(url)
+        except (httpx.HTTPError, OSError, TimeoutError, ValueError):
+            continue

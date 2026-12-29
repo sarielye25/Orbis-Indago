@@ -47,6 +47,15 @@ class Workspace:
         title = data.get("title", f"A {feature} about {summarize_subject(data['subject'])}")
         return ResearchRun(run_id, data["subject"], directory, data["created_at"], feature, title)
 
+    def list_runs(self) -> list[ResearchRun]:
+        runs = []
+        for directory in self.runs_dir.iterdir():
+            try:
+                runs.append(self.get_run(directory.name))
+            except (OSError, ValueError, KeyError):
+                continue
+        return sorted(runs, key=lambda run: run.created_at, reverse=True)
+
     def write_session(self, run: ResearchRun) -> None:
         payload = {
             "session_id": run.run_id,

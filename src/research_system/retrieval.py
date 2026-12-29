@@ -71,7 +71,7 @@ def resolve_references(citation_text: str, sources: list[dict]) -> tuple[list[st
 
 
 def _terms(text: str) -> set[str]:
-    return {term for term in re.findall(r"[a-zA-Z0-9]{3,}", text.lower())}
+    return set(re.findall(r"[^\W_]{2,}", text.casefold()))
 
 
 def retrieve(run_dir: Path, question: str, limit: int = 5) -> list[tuple[SourceRecord, str]]:
@@ -79,10 +79,16 @@ def retrieve(run_dir: Path, question: str, limit: int = 5) -> list[tuple[SourceR
 
     manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
     wanted = _terms(question)
+    if not wanted:
+        return []
     ranked: list[tuple[int, SourceRecord, str]] = []
     for item in manifest.get("sources", []):
         source = SourceRecord(**item)
-        path = run_dir / source.local_path
+        if source.status not in {"downloaded", "recorded"}:
+            continue
+        path = (run_dir / source.local_path).resolve()
+        if not path.is_relative_to(run_dir.resolve()):
+            continue
         if not path.is_file() or path.suffix.lower() not in {".md", ".txt", ".pdf"}:
             continue
         if path.suffix.lower() == ".pdf":
@@ -95,8 +101,12 @@ def retrieve(run_dir: Path, question: str, limit: int = 5) -> list[tuple[SourceR
                 continue
         else:
             text = path.read_text(encoding="utf-8", errors="replace")
-        score = len(wanted & _terms(text))
-        if score:
-            ranked.append((score, source, text))
+        passages = [text[start:start + 4000] for start in range(0, len(text), 3500)]
+        if passages:
+            passage = max(passages, key=lambda part: len(wanted & _terms(part)))
+            matches = len(wanted & _terms(passage))
+            if matches:
+                title_matches = len(wanted & _terms(source.title))
+                ranked.append((matches + 2 * title_matches, source, passage))
     ranked.sort(key=lambda item: item[0], reverse=True)
     return [(source, text) for _, source, text in ranked[:limit]]

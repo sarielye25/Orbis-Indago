@@ -5,7 +5,7 @@ import re
 import uuid
 from pathlib import Path
 
-from .models import ResearchRun, SourceRecord, utc_now
+from ..base.models import ResearchRun, SourceRecord, utc_now
 
 
 class Workspace:

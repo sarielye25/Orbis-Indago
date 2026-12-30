@@ -12,9 +12,9 @@ from uuid import uuid4
 
 import httpx
 
-from .bus import ResearchMessage
-from .models import SourceRecord, utc_now
-from .web_search import TavilySearch, WebSearch
+from ...bus import ResearchMessage
+from ...base.models import SourceRecord, utc_now
+from ..tools.web_search import TavilySearch, WebSearch
 
 
 def author_name_key(name):
@@ -113,7 +113,7 @@ def author_lines(authors):
 
 
 async def follow_authors(run, papers, sources, bus, progress, browser=None):
-    from .research import ResearchProgress, save_json
+    from ...agent.research import ResearchProgress, save_json
 
     candidates = select_authors(papers)
     if not candidates:

@@ -8,8 +8,8 @@ import urllib.request
 from html.parser import HTMLParser
 from pathlib import Path
 
-from .models import SourceRecord, utc_now
-from .workspace import safe_filename
+from ...base.models import SourceRecord, utc_now
+from ...workspace import safe_filename
 
 
 class _TextExtractor(HTMLParser):

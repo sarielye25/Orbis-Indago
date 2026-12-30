@@ -6,7 +6,7 @@ from dataclasses import dataclass
 import json
 from pathlib import Path
 
-from .models import SourceRecord
+from ...base.models import SourceRecord
 
 
 class PaperQARetriever:

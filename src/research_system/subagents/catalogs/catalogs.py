@@ -10,7 +10,7 @@ from xml.etree import ElementTree
 
 import httpx
 
-from .orchestration import AgentResult, EvidenceItem, ResearchTask
+from ...agent.orchestrator import AgentResult, EvidenceItem, ResearchTask
 
 ARXIV_REQUEST_INTERVAL = 3.0
 

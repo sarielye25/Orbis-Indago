@@ -8,14 +8,14 @@ import re
 import sys
 from pathlib import Path
 
-from .deep_research import LangGraphOpenDeepResearch, OpenDeepResearchAdapter
-from .models import SourceRecord, utc_now
-from .providers import configured_model
-from .conversation import Conversation
-from .research import collect
-from .search import search_web
-from .sources import fetch_source
-from .workspace import Workspace
+from ..subagents.deep_research import LangGraphOpenDeepResearch, OpenDeepResearchAdapter
+from ..base.models import SourceRecord, utc_now
+from ..providers import configured_model
+from ..session.conversation import Conversation
+from ..agent.research import collect
+from ..subagents.tools.search import search_web
+from ..subagents.tools.sources import fetch_source
+from ..workspace import Workspace
 
 
 def _workspace(path: str | None) -> Workspace:
@@ -89,7 +89,11 @@ class ResearchChat:
     def __init__(self, workspace, run, use_paperqa=False):
         self.workspace = workspace
         self.run = run
-        self.conversation = Conversation(workspace, run, configured_model(), use_paperqa)
+        # Resolve through the package-level compatibility interface so callers
+        # can replace the provider at the CLI seam in tests and integrations.
+        from . import configured_model as cli_configured_model
+
+        self.conversation = Conversation(workspace, run, cli_configured_model(), use_paperqa)
         self.messages = self.conversation.messages
         self.notice = ""
 
@@ -107,7 +111,7 @@ class ResearchChat:
         if command == "/feature":
             return f"Feature: {run.feature}"
         if command == "/sources":
-            from .authors import author_lines, load_author_results
+            from ..subagents.authors.authors import author_lines, load_author_results
 
             sources = workspace.read_sources(run)
             lines = [
@@ -155,7 +159,7 @@ def chat(args: argparse.Namespace) -> int:
 def tui(args: argparse.Namespace) -> int:
     workspace = _workspace(args.workspace)
     if sys.stdin.isatty() and sys.stdout.isatty():
-        from .terminal import ResearchTerminal
+        from ..tui import ResearchTerminal
 
         return ResearchTerminal(
             workspace, trace=getattr(args, "trace_agents", False),

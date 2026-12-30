@@ -23,8 +23,8 @@ from prompt_toolkit.mouse_events import MouseEvent, MouseEventType
 from prompt_toolkit.styles import Style
 from prompt_toolkit.widgets import TextArea
 
-from .cli import COMMANDS, ResearchChat, command_help
-from .conversation import is_legacy_excerpt, question_text
+from ..cli import COMMANDS, ResearchChat, command_help
+from ..session.conversation import is_legacy_excerpt, question_text
 
 
 TERMINAL_COMMANDS = {"/history": "Browse saved research sessions", **COMMANDS}

@@ -11,8 +11,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Protocol
 
-from .models import utc_now
-from .workspace import Workspace
+from ..base.models import utc_now
+from ..workspace import Workspace
 
 
 @dataclass(frozen=True)
@@ -96,7 +96,7 @@ class WebAgent:
         self.max_results = max_results
 
     def run(self, task: ResearchTask) -> AgentResult:
-        from .search import search_web
+        from ..subagents.tools.search import search_web
 
         try:
             results = search_web(task.query, self.max_results)
@@ -177,8 +177,8 @@ class ResearchOrchestrator:
 
     async def execute_via_bus(self, run_id: str, plan: ResearchPlan, registry) -> list[AgentResult]:
         """Dispatch every planned task through the Emerge-style message bus."""
-        from .bus import ResearchMessage, ResearchMessageBus
-        from .subagents import dispatch_once
+        from ..bus import ResearchMessage, ResearchMessageBus
+        from ..subagents import dispatch_once
 
         run = self.workspace.get_run(run_id)
         bus = ResearchMessageBus()
@@ -206,8 +206,8 @@ class ResearchOrchestrator:
         agent_names: tuple[str, ...],
     ) -> AgentResult:
         """Run equivalent specialist searches concurrently and keep the first useful result."""
-        from .bus import ResearchMessage, ResearchMessageBus
-        from .subagents import dispatch_race_candidate
+        from ..bus import ResearchMessage, ResearchMessageBus
+        from ..subagents import dispatch_race_candidate
 
         run = self.workspace.get_run(run_id)
         bus = ResearchMessageBus()

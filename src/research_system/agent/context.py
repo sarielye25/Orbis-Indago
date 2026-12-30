@@ -6,7 +6,7 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
-from .orchestration import ResearchTask
+from .orchestrator import ResearchTask
 
 
 @dataclass

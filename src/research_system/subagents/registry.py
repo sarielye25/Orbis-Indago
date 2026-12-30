@@ -8,9 +8,9 @@ from dataclasses import dataclass
 from collections.abc import Awaitable
 from typing import Protocol
 
-from .bus import ResearchMessage, ResearchMessageBus
-from .orchestration import AgentResult, ResearchTask
-from .provider import run_with_retry
+from ..bus import ResearchMessage, ResearchMessageBus
+from ..agent.orchestrator import AgentResult, ResearchTask
+from ..providers import run_with_retry
 
 
 @dataclass(frozen=True)

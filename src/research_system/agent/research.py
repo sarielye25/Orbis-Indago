@@ -12,14 +12,14 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from .authors import author_lines, follow_authors, load_author_results
-from .bus import ResearchMessage, ResearchMessageBus
-from .catalogs import CatalogSpecialist, normalized
-from .models import ResearchRun, SourceRecord, utc_now
-from .orchestration import AgentResult, EvidenceItem, ResearchTask
-from .sources import fetch_source
-from .subagents import SpecialistRegistry, dispatch_once
-from .workspace import Workspace
+from ..subagents.authors.authors import author_lines, follow_authors, load_author_results
+from ..bus import ResearchMessage, ResearchMessageBus
+from ..subagents.catalogs.catalogs import CatalogSpecialist, normalized
+from ..base.models import ResearchRun, SourceRecord, utc_now
+from ..agent.orchestrator import AgentResult, EvidenceItem, ResearchTask
+from ..subagents.tools.sources import fetch_source
+from ..subagents import SpecialistRegistry, dispatch_once
+from ..workspace import Workspace
 
 DREAMER_TITLES = (
     "Mastering diverse control tasks through world models",

@@ -5,6 +5,7 @@ import os
 import tomllib
 import urllib.request
 from dataclasses import dataclass, field
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Protocol
 from urllib.parse import urlsplit
@@ -29,6 +30,87 @@ class ToolCall:
 class ModelResult:
     text: str = ""
     tool_calls: tuple[ToolCall, ...] = ()
+
+
+@dataclass(frozen=True)
+class ServerSentEvent:
+    event: str | None
+    data: str
+
+
+def parse_sse_events(chunks: Iterable[bytes | str]) -> Iterator[ServerSentEvent]:
+    buffer = ""
+    event_name: str | None = None
+    data_lines: list[str] = []
+
+    def dispatch() -> ServerSentEvent | None:
+        nonlocal event_name, data_lines
+        if not data_lines:
+            event_name = None
+            return None
+        event = ServerSentEvent(event_name, "\n".join(data_lines))
+        event_name = None
+        data_lines = []
+        return event
+
+    for chunk in chunks:
+        buffer += chunk.decode("utf-8") if isinstance(chunk, bytes) else chunk
+        while "\n" in buffer:
+            line, buffer = buffer.split("\n", 1)
+            line = line.removesuffix("\r")
+            if not line:
+                complete = dispatch()
+                if complete is not None:
+                    yield complete
+                continue
+            if line.startswith(":"):
+                continue
+            field, separator, value = line.partition(":")
+            if not separator:
+                value = ""
+            elif value.startswith(" "):
+                value = value[1:]
+            if field == "event":
+                event_name = value
+            elif field == "data":
+                if data_lines and _complete_json(data_lines[0]):
+                    complete = dispatch()
+                    if complete is not None:
+                        yield complete
+                data_lines.append(value)
+
+    if buffer:
+        line = buffer.removesuffix("\r")
+        if line and not line.startswith(":"):
+            field, separator, value = line.partition(":")
+            if separator and value.startswith(" "):
+                value = value[1:]
+            if field == "event":
+                event_name = value
+            elif field == "data":
+                data_lines.append(value)
+    complete = dispatch()
+    if complete is not None:
+        yield complete
+
+
+def parse_event_payload(event: ServerSentEvent) -> dict[str, object] | None:
+    if not event.data or event.data == "[DONE]":
+        return None
+    payload = json.loads(event.data)
+    if not isinstance(payload, dict):
+        raise ValueError("SSE event payload must be a JSON object")
+    return payload
+
+
+def _complete_json(value: str) -> bool:
+    if value == "[DONE]":
+        return True
+    try:
+        json.loads(value)
+    except json.JSONDecodeError:
+        return False
+    return True
 
 
 class LanguageModel(Protocol):
@@ -88,13 +170,10 @@ class ResponsesModel:
         chunks: list[str] = []
         calls: dict[str, dict[str, object]] = {}
         with urllib.request.urlopen(request, timeout=120) as response:
-            for line in response:
-                if not line.startswith(b"data:"):
+            for sse_event in parse_sse_events(response):
+                event = parse_event_payload(sse_event)
+                if event is None:
                     continue
-                data = line[5:].strip()
-                if not data or data == b"[DONE]":
-                    continue
-                event = json.loads(data)
                 kind = event.get("type")
                 if kind == "response.output_text.delta":
                     chunks.append(event["delta"])

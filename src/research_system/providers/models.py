@@ -32,6 +32,10 @@ class ModelResult:
     tool_calls: tuple[ToolCall, ...] = ()
 
 
+class ProviderProtocolError(RuntimeError):
+    pass
+
+
 @dataclass(frozen=True)
 class ServerSentEvent:
     event: str | None
@@ -139,12 +143,53 @@ class OpenAICompatibleModel:
         request = _request(self.base_url, self.api_key, body)
         with urllib.request.urlopen(request, timeout=120) as response:
             payload = json.loads(response.read().decode("utf-8"))
-        message = payload["choices"][0]["message"]
-        calls = tuple(
-            ToolCall(item["id"], item["function"]["name"], json.loads(item["function"]["arguments"]))
-            for item in message.get("tool_calls", [])
-        )
-        return ModelResult(message.get("content") or "", calls)
+        return _parse_chat_completion(payload)
+
+
+def _parse_chat_completion(payload: object) -> ModelResult:
+    if not isinstance(payload, dict):
+        raise ProviderProtocolError("Chat Completions payload must be an object")
+    choices = payload.get("choices")
+    if not isinstance(choices, list) or not choices:
+        raise ProviderProtocolError("Chat Completions payload must contain a non-empty choices list")
+    choice = choices[0]
+    if not isinstance(choice, dict):
+        raise ProviderProtocolError("Chat Completions choice must be an object")
+    message = choice.get("message")
+    if not isinstance(message, dict):
+        raise ProviderProtocolError("Chat Completions choice must contain a message object")
+
+    content = message.get("content", "")
+    if content is not None and not isinstance(content, str):
+        raise ProviderProtocolError("Chat Completions message content must be a string or null")
+
+    raw_calls = message.get("tool_calls", [])
+    if not isinstance(raw_calls, list):
+        raise ProviderProtocolError("Chat Completions tool_calls must be a list")
+    calls: list[ToolCall] = []
+    for raw_call in raw_calls:
+        if not isinstance(raw_call, dict):
+            raise ProviderProtocolError("Chat Completions tool call must be an object")
+        call_id = raw_call.get("id")
+        function = raw_call.get("function")
+        if not isinstance(call_id, str) or not call_id:
+            raise ProviderProtocolError("Chat Completions tool call must contain a non-empty id")
+        if not isinstance(function, dict):
+            raise ProviderProtocolError("Chat Completions tool call must contain a function object")
+        name = function.get("name")
+        arguments_text = function.get("arguments")
+        if not isinstance(name, str) or not name:
+            raise ProviderProtocolError("Chat Completions tool function must contain a non-empty name")
+        if not isinstance(arguments_text, str):
+            raise ProviderProtocolError("Chat Completions tool arguments must be a JSON string")
+        try:
+            arguments = json.loads(arguments_text)
+        except json.JSONDecodeError as exc:
+            raise ProviderProtocolError("Chat Completions tool arguments contain invalid JSON") from exc
+        if not isinstance(arguments, dict):
+            raise ProviderProtocolError("Chat Completions tool arguments must decode to an object")
+        calls.append(ToolCall(call_id, name, arguments))
+    return ModelResult(content or "", tuple(calls))
 
 
 @dataclass

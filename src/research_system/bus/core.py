@@ -22,6 +22,14 @@ class ResearchMessage:
     task_id: str
     created_at: str = field(default_factory=_utc_now)
 
+    def __post_init__(self) -> None:
+        if not self.message_type.strip():
+            raise ValueError("message_type must not be empty")
+        if not self.task_id.strip():
+            raise ValueError("task_id must not be empty")
+        if not isinstance(self.payload, dict):
+            raise TypeError("payload must be a dictionary")
+
 
 class ResearchMessageBus:
     """Decouple orchestration from specialist execution."""

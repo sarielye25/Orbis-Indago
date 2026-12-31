@@ -3,5 +3,8 @@ Name: research-system
 Version: 0.1.0
 Summary: A small research gathering and source-grounded questioning harness
 Requires-Python: >=3.11
+Requires-Dist: httpx<1,>=0.27
+Requires-Dist: prompt-toolkit>=3.0
+Requires-Dist: pypdf>=5
 Provides-Extra: paperqa
 Requires-Dist: paper-qa>=5; extra == "paperqa"

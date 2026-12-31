@@ -25,7 +25,7 @@ class Workspace:
         run_id = f"{utc_now().replace(':', '').replace('+00:00', 'Z')}-{uuid.uuid4().hex[:8]}"
         directory = self.runs_dir / run_id
         directory.mkdir()
-        for name in ("sources", "derived", "retrieval", "conversations"):
+        for name in ("sources", "derived", "retrieval", "conversations", "question_sessions"):
             (directory / name).mkdir()
         created_at = utc_now()
         session_title = title.strip() if title and title.strip() else f"A {feature} about {summarize_subject(subject)}"
@@ -70,11 +70,12 @@ class Workspace:
 
     def write_context(self, run: ResearchRun, messages: list[dict[str, str]]) -> None:
         target = run.directory / "conversations" / "context.json"
-        derived = [message for message in messages if message.get("kind") == "derived_thinking"]
+        project_messages = messages
+        derived = [message for message in project_messages if message.get("kind") == "derived_thinking"]
         payload = {
             "run_id": run.run_id,
             "subject": run.subject,
-            "messages": messages,
+            "messages": project_messages,
             "derived_thinking": derived,
         }
         target.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -102,6 +103,12 @@ class Workspace:
         if not target.is_file():
             return {"run_id": run.run_id, "subject": run.subject, "messages": []}
         return json.loads(target.read_text(encoding="utf-8"))
+
+    def write_question_session(self, run: ResearchRun, payload: dict) -> Path:
+        """Persist question history without adding it to project context."""
+        target = run.directory / "question_sessions" / f"{payload['session_id']}.json"
+        target.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        return target
 
     def write_manifest(self, run: ResearchRun, sources: list[SourceRecord]) -> None:
         payload = {

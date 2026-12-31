@@ -11,6 +11,8 @@ from ..agent.orchestrator import ResearchTask
 from ..base.models import utc_now
 from ..agent.research import ResearchProgress, collect, make_plan
 from ..subagents.tools.retrieval import PaperQARetriever, retrieve
+from ..base.registry import ToolRegistry, ToolSpec
+from ..agent.runtime import AgentRuntime
 
 CATALOGS = {
     "arxiv": "preprints", "nature": "Nature Portfolio journals",
@@ -66,8 +68,52 @@ class QuestionAgent:
         self.run = run
         self.model = model
         self.use_paperqa = use_paperqa
+        self.runtime = self._make_runtime()
+
+    def _make_runtime(self):
+        if not self.model or not hasattr(self.model, "complete_result"):
+            return None
+        tools = ToolRegistry()
+        tools.register(ToolSpec(
+            "retrieve", "Retrieve relevant passages from saved sources.",
+            {"type": "object", "properties": {"query": {"type": "string"}, "limit": {"type": "integer"}},
+             "required": ["query"], "additionalProperties": False},
+            lambda query, limit=4: [
+                {"path": source.local_path, "passage": passage[:2200]}
+                for source, passage in retrieve(self.run.directory, query, int(limit))
+            ],
+        ))
+        def ask_paperqa(query):
+            answer = PaperQARetriever(self.run.directory).ask(query)
+            return {"answer": answer.text[:3000], "references": answer.references}
+        tools.register(ToolSpec(
+            "paperqa", "Answer using the saved research papers and cite supporting sources.",
+            {"type": "object", "properties": {"query": {"type": "string"}},
+             "required": ["query"], "additionalProperties": False}, ask_paperqa,
+        ))
+        return AgentRuntime(self.model, tools, (
+            "You are the questioning specialist. Answer directly using the saved research evidence. "
+            "Use the available tools when evidence is needed. Return a concise answer with citations "
+            "when possible. Never expose internal tool payloads."
+        ))
 
     async def answer(self, question, history):
+        session_id = f"{utc_now().replace(':', '').replace('+00:00', 'Z')}-{uuid4().hex[:8]}"
+        if self.runtime:
+            result = await asyncio.to_thread(
+                self.runtime.respond, question,
+                [{"role": "user", "content": json.dumps({"goal": self.run.subject, "history": history}, ensure_ascii=False)}],
+            )
+            answer = visible_text(result.text)
+            self.workspace.write_question_session(self.run, {
+                "session_id": session_id, "started_at": utc_now(), "ended_at": utc_now(),
+                "question": question, "messages": [{"role": "user", "content": question},
+                {"role": "assistant", "content": answer}], "tool_calls": [
+                    {"call_id": call.call_id, "name": call.name, "arguments": call.arguments}
+                    for call in result.tool_calls
+                ], "references": [], "final_answer": answer,
+            })
+            return answer, [], ""
         sources = [source for source in self.workspace.read_sources(self.run)
                    if source.status in {"downloaded", "recorded"}]
         inventory = {str(index): source for index, source in enumerate(sources, 1)}
@@ -209,7 +255,6 @@ class Conversation:
         history = excerpt_history(self.messages)
         user_message = {"role": "user", "content": request, "created_at": utc_now()}
         self.messages.append(user_message)
-        self.workspace.write_context(self.run, self.messages)
         sources = self.workspace.read_sources(self.run)
         known = {source.url for source in sources if source.status in {"downloaded", "recorded"}}
         context = {"goal": self.run.subject, "request": request, "history": history,
@@ -219,6 +264,9 @@ class Conversation:
             r"(?:please\s+)?(?:find|search|look\s+(?:up|for)|collect|research|check\s+for)\b",
             request, re.I,
         ) else "question")
+        if route in {"question", "both"}:
+            user_message["channel"] = "question"
+        self.workspace.write_context(self.run, self.messages)
         decision = {}
         if self.model and forced != "question":
             progress(ResearchProgress("The lead researcher is deciding how to handle the request.", "planning"))

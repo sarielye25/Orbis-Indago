@@ -17,3 +17,6 @@ __all__ = [
     "ResearchOrchestrator", "ResearchPlan", "ResearchTask", "WebAgent",
     "SpecialistContext", "SpecialistContextBuilder",
 ]
+from .runtime import AgentRuntime
+
+__all__ = ["AgentRuntime"]

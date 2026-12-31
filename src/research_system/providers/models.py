@@ -11,11 +11,31 @@ from urllib.parse import urlsplit
 
 
 CCMIRROR_HOST = "api.claudecodemirror.com"
-CCMIRROR_URL = f"https://{CCMIRROR_HOST}/api/openai"
+CCMIRROR_URL = f"https://{CCMIRROR_HOST}/api/openai/responses"
+_API_SUFFIXES = {
+    "responses": "/responses",
+    "chat_completions": "/chat/completions",
+}
+
+
+@dataclass(frozen=True)
+class ToolCall:
+    call_id: str
+    name: str
+    arguments: dict[str, object]
+
+
+@dataclass(frozen=True)
+class ModelResult:
+    text: str = ""
+    tool_calls: tuple[ToolCall, ...] = ()
 
 
 class LanguageModel(Protocol):
     def complete(self, prompt: str) -> str:
+        ...
+
+    def complete_result(self, prompt: str, tools: list[dict[str, object]] | None = None) -> ModelResult:
         ...
 
 
@@ -26,14 +46,23 @@ class OpenAICompatibleModel:
     base_url: str = "https://api.openai.com/v1/chat/completions"
 
     def complete(self, prompt: str) -> str:
+        return self.complete_result(prompt).text
+
+    def complete_result(self, prompt: str, tools: list[dict[str, object]] | None = None) -> ModelResult:
         body = json.dumps({
             "model": self.model,
             "messages": [{"role": "user", "content": prompt}],
+            **({"tools": tools} if tools else {}),
         }).encode("utf-8")
         request = _request(self.base_url, self.api_key, body)
         with urllib.request.urlopen(request, timeout=120) as response:
             payload = json.loads(response.read().decode("utf-8"))
-        return payload["choices"][0]["message"]["content"]
+        message = payload["choices"][0]["message"]
+        calls = tuple(
+            ToolCall(item["id"], item["function"]["name"], json.loads(item["function"]["arguments"]))
+            for item in message.get("tool_calls", [])
+        )
+        return ModelResult(message.get("content") or "", calls)
 
 
 @dataclass
@@ -43,16 +72,21 @@ class ResponsesModel:
     base_url: str
 
     def complete(self, prompt: str) -> str:
+        return self.complete_result(prompt).text
+
+    def complete_result(self, prompt: str, tools: list[dict[str, object]] | None = None) -> ModelResult:
         body = json.dumps({
             "model": self.model,
             "instructions": "Follow the user's request and return the requested output format.",
             "input": [{"role": "user", "content": [{"type": "input_text", "text": prompt}]}],
+            **({"tools": tools} if tools else {}),
             "stream": True,
             "store": False,
         }).encode("utf-8")
         request = _request(self.base_url, self.api_key, body)
         request.add_header("Accept", "text/event-stream")
-        chunks = []
+        chunks: list[str] = []
+        calls: dict[str, dict[str, object]] = {}
         with urllib.request.urlopen(request, timeout=120) as response:
             for line in response:
                 if not line.startswith(b"data:"):
@@ -64,15 +98,35 @@ class ResponsesModel:
                 kind = event.get("type")
                 if kind == "response.output_text.delta":
                     chunks.append(event["delta"])
+                elif kind == "response.output_item.added":
+                    item = event.get("item", {})
+                    if item.get("type") in {"function_call", "custom_tool_call"}:
+                        call_id = item.get("call_id") or item.get("id") or event.get("item_id")
+                        if call_id:
+                            calls[str(call_id)] = {
+                                "name": item.get("name", ""),
+                                "argument_chunks": [],
+                            }
+                elif kind in {"response.function_call_arguments.delta", "response.custom_tool_call_input.delta"}:
+                    call_id = event.get("item_id") or event.get("call_id")
+                    if call_id in calls:
+                        calls[call_id]["argument_chunks"].append(event.get("delta", ""))
+                elif kind in {"response.function_call_arguments.done", "response.custom_tool_call_input.done"}:
+                    call_id = event.get("item_id") or event.get("call_id")
+                    if call_id in calls:
+                        calls[call_id]["arguments"] = event.get("arguments", event.get("input", "{}"))
                 elif kind == "response.completed":
-                    if chunks:
-                        return "".join(chunks)
-                    return "".join(
+                    text = "".join(chunks) or "".join(
                         part["text"] for item in event.get("response", {}).get("output", [])
                         for part in item.get("content", []) if part.get("type") == "output_text"
                     )
+                    result_calls = []
+                    for call_id, call in calls.items():
+                        raw = call.get("arguments", "".join(call["argument_chunks"])) or "{}"
+                        result_calls.append(ToolCall(call_id, str(call["name"]), json.loads(raw)))
+                    return ModelResult(text, tuple(result_calls))
                 elif kind in {"error", "response.failed", "response.incomplete"}:
-                    raise RuntimeError(f"Model request ended with {kind}")
+                    raise RuntimeError(f"Model request ended with {kind}: {event}")
         raise RuntimeError("Model stream ended before completion")
 
 
@@ -92,10 +146,42 @@ def _codex_mirror() -> tuple[str, str, str]:
         base = provider.get("base_url", "")
         url = urlsplit(base)
         if url.scheme == "https" and url.netloc == CCMIRROR_HOST:
+            base = base.rstrip("/")
+            if base.endswith("/chat/completions"):
+                base = base.removesuffix("/chat/completions")
+            if not base.endswith("/responses"):
+                base += "/responses"
             return base, config.get("model") or "gpt-6.1-sol", provider.get("env_key") or "OPENAI_API_KEY"
     except (OSError, ValueError):
         pass
     return CCMIRROR_URL, "gpt-6.1-sol", "OPENAI_API_KEY"
+
+
+def _select_api_url(base_url: str, requested_api: str) -> tuple[str, str]:
+    """Validate API selection and return one normalized endpoint suffix."""
+    base = base_url.rstrip("/")
+    found: list[str] = []
+    while True:
+        match = next((api for api, suffix in _API_SUFFIXES.items() if base.endswith(suffix)), None)
+        if match is None:
+            break
+        found.append(match)
+        base = base[: -len(_API_SUFFIXES[match])].rstrip("/")
+
+    if len(set(found)) > 1:
+        raise ValueError("LLM_BASE_URL contains conflicting API suffixes")
+    url_api = found[0] if found else ""
+    if requested_api and url_api and requested_api != url_api:
+        raise ValueError(
+            f"LLM_API={requested_api!r} conflicts with the URL suffix for {url_api!r}"
+        )
+    api = requested_api or url_api
+    if not api:
+        raise ValueError(
+            "LLM_API must be set when LLM_BASE_URL has no /responses or "
+            "/chat/completions suffix"
+        )
+    return base + _API_SUFFIXES[api], api
 
 
 def configured_model() -> LanguageModel | None:
@@ -119,15 +205,6 @@ def configured_model() -> LanguageModel | None:
         api_key = os.getenv("LLM_API_KEY") or os.getenv("OPENAI_API_KEY")
     if not api_key:
         return None
-    base = base.rstrip("/")
-    api = requested_api or (
-        "responses" if base.endswith("/responses")
-        or (mirror and not base.endswith("/chat/completions")) else "chat_completions"
-    )
-    suffix = "/responses" if api == "responses" else "/chat/completions"
-    for existing in ("/responses", "/chat/completions"):
-        if base.endswith(existing):
-            base = base.removesuffix(existing)
-            break
+    base, api = _select_api_url(base, requested_api)
     adapter = ResponsesModel if api == "responses" else OpenAICompatibleModel
-    return adapter(api_key, os.getenv("LLM_MODEL") or default_model, base + suffix)
+    return adapter(api_key, os.getenv("LLM_MODEL") or default_model, base)

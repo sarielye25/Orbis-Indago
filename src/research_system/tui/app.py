@@ -251,13 +251,11 @@ class ResearchTerminal:
             FormattedTextControl(self._artwork), align=WindowAlign.CENTER,
             height=self._artwork_height, wrap_lines=False,
         )
-        # Let the terminal emulator own mouse selection in real sessions so
-        # transcript text can be selected and copied normally. Test inputs
-        # still use prompt-toolkit mouse events for scrolling coverage.
-        mouse_support = terminal_io.get("input") is not None
         self.app = Application(
             full_screen=True,
-            mouse_support=mouse_support,
+            # Indago owns wheel events so scrolling stays inside the answer
+            # transcript instead of moving the entire terminal window.
+            mouse_support=True,
             layout=Layout(HSplit([
                 Window(height=1),
                 Window(FormattedTextControl(self._header), height=2),
@@ -426,9 +424,11 @@ class ResearchTerminal:
             if text.lower() in {"/quit", "/exit", "quit", "exit"}:
                 event.app.exit(result=0)
             elif text and (self.task is None or self.task.done()):
-                if self.panel == "Question":
+                if self.panel == "Question" and text:
                     self.composer.buffer.reset(append_to_history=True)
                     self.task = event.app.create_background_task(self._submit("/question " + question_text(text)))
+                elif self.panel == "Question":
+                    return
                 elif self.panel:
                     return
                 elif text.lower() == "/question" and self.session:

@@ -83,7 +83,9 @@ class QuestionAgent:
                 for source, passage in retrieve(self.run.directory, query, int(limit))
             ],
         ))
-        def ask_paperqa(query):
+        def ask_paperqa(query=None):
+            if not isinstance(query, str) or not query.strip():
+                return {"error": "PaperQA requires a non-empty query."}
             answer = PaperQARetriever(self.run.directory).ask(query)
             return {"answer": answer.text[:3000], "references": answer.references}
         tools.register(ToolSpec(
@@ -98,6 +100,8 @@ class QuestionAgent:
         ))
 
     async def answer(self, question, history):
+        if not isinstance(question, str) or not question.strip():
+            return "Enter a question after switching to Question mode.", [], ""
         session_id = f"{utc_now().replace(':', '').replace('+00:00', 'Z')}-{uuid4().hex[:8]}"
         if self.runtime:
             result = await asyncio.to_thread(

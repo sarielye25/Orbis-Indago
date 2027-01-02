@@ -251,9 +251,13 @@ class ResearchTerminal:
             FormattedTextControl(self._artwork), align=WindowAlign.CENTER,
             height=self._artwork_height, wrap_lines=False,
         )
+        # Let the terminal emulator own mouse selection in real sessions so
+        # transcript text can be selected and copied normally. Test inputs
+        # still use prompt-toolkit mouse events for scrolling coverage.
+        mouse_support = terminal_io.get("input") is not None
         self.app = Application(
             full_screen=True,
-            mouse_support=True,
+            mouse_support=mouse_support,
             layout=Layout(HSplit([
                 Window(height=1),
                 Window(FormattedTextControl(self._header), height=2),

@@ -106,12 +106,10 @@ def test_provider_rejects_conflicting_api_and_url_suffix(monkeypatch):
         configured_model()
 
 
-def test_provider_rejects_missing_api_and_url_suffix(monkeypatch):
-    monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
-    monkeypatch.setenv("LLM_API", "")
-    monkeypatch.setenv("LLM_BASE_URL", "https://example.com/v1")
-    with pytest.raises(ValueError, match="must be set"):
-        configured_model()
+def test_provider_defaults_to_responses_for_unsuffixed_url(monkeypatch):
+    model = _configured_with(monkeypatch, url="https://example.com/v1", api="")
+    assert isinstance(model, ResponsesModel)
+    assert model.base_url == "https://example.com/v1/responses"
 
 
 def test_provider_normalizes_trailing_slashes_and_duplicate_suffix(monkeypatch):

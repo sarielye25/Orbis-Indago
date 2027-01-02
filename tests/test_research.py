@@ -10,32 +10,6 @@ from research_system.retrieval import retrieve
 from research_system.workspace import Workspace
 
 
-def test_tavily_discovery_passes_github_filter_and_returns_browser_candidates():
-    from research_system.authors import discover_candidates
-    from research_system.web_search import TavilySearch
-
-    async def scenario():
-        queries = []
-
-        def response(request):
-            assert str(request.url) == "https://api.tavily.com/search"
-            assert request.headers["Authorization"] == "Bearer test-key"
-            payload = json.loads(request.content)
-            assert payload["include_domains"] == ["github.com"]
-            queries.append(payload["query"])
-            return httpx.Response(200, json={"results": [{"url": "https://github.com/danijar/dreamerv3",
-                                                          "title": "DreamerV3", "content": "Danijar Hafner"}]})
-
-        async with httpx.AsyncClient(transport=httpx.MockTransport(response)) as client:
-            hits = await discover_candidates(TavilySearch(client, "test-key"), "repository", "Dreamer", [
-                {"key": "danijar", "name": "Danijar Hafner", "paper": "Mastering Diverse Domains through World Models"},
-            ])
-        assert queries == ['"Danijar Hafner" "Mastering Diverse Domains through World Models"', '"Danijar Hafner" Dreamer']
-        assert hits["danijar"][0] == [{"url": "https://github.com/danijar/dreamerv3", "text": "DreamerV3 Danijar Hafner"}]
-
-    asyncio.run(scenario())
-
-
 def test_arxiv_rate_limit_is_reported_and_requests_are_spaced(tmp_path, monkeypatch):
     from research_system.orchestration import ResearchTask
 
@@ -192,3 +166,4 @@ def test_catalog_run_cancels_pending_request_and_reuses_evidence(tmp_path, monke
         assert retrieve(exact.directory, "ensemble disagreement reward")
 
     asyncio.run(scenario())
+

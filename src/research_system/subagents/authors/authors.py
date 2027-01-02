@@ -3,18 +3,14 @@
 import asyncio
 import hashlib
 import json
-import os
 import shutil
 import unicodedata
-from dataclasses import asdict
 from pathlib import Path
 from uuid import uuid4
 
-import httpx
-
 from ...bus import ResearchMessage
 from ...base.models import SourceRecord, utc_now
-from ..tools.web_search import TavilySearch, WebSearch
+from ..tools.web_search import WebSearchError
 
 
 def author_name_key(name):
@@ -27,8 +23,13 @@ def select_authors(papers):
     for paper in papers[:3]:
         for index, author in enumerate(paper.authors):
             name = author.get("name")
-            if not name or (index and not author.get("corresponding")):
+            normalized = " ".join((name or "").split())
+            tokens = normalized.casefold().split()
+            if (not normalized or len(normalized) < 3 or not any(char.isalpha() for char in normalized)
+                    or len(tokens) == 2 and tokens[0] == tokens[1]
+                    or (index and not author.get("corresponding"))):
                 continue
+            name = normalized
             key = author.get("orcid") or author.get("id") or author_name_key(name)
             if key in seen:
                 continue
@@ -46,36 +47,25 @@ def select_authors(papers):
     return candidates[:5]
 
 
-async def discover_candidates(provider: WebSearch, kind, topic, candidates):
-    discovered = {}
-    for candidate in candidates:
-        name, paper = candidate["name"], candidate["paper"]
-        if kind == "repository":
-            queries = [f'"{name}" "{paper}"', f'"{name}" {topic}']
-            domains = ("github.com",)
-        else:
-            queries = [f'"{name}" researcher {topic}', f'"{paper}" "{name}" blog']
-            domains = ()
-        discovered[candidate["key"]] = [
-            [asdict(hit) for hit in await provider.search(query[:400], domains=domains)]
-            for query in queries
-        ]
-    return discovered
-
-
 async def search_browser(executable, kind, topic, candidates, *, discovered=None):
     space = f"Indago {kind} {uuid4().hex[:8]}"
     payload = json.dumps({"space": space, "kind": kind, "topic": topic, "candidates": candidates,
                           "discovered": discovered})
-    script = Path(__file__).with_name("author_browser.js").read_text(encoding="utf-8")
+    script = Path(__file__).parents[1].joinpath("tools", "author_browser.js").read_text(encoding="utf-8")
     process = await asyncio.create_subprocess_exec(
         executable, "nodejs", stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
     )
     try:
         async with asyncio.timeout(150):
-            stdout, _ = await process.communicate((f"const input = {payload};\n" + script).encode())
-    except (TimeoutError, asyncio.CancelledError):
+            stdout, stderr = await process.communicate((f"const input = {payload};\n" + script).encode())
+    except TimeoutError as exc:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+        raise WebSearchError("ego-browser", "Ego Lite exceeded the 150 second limit",
+                             error_type="timeout", retryable=True) from exc
+    except asyncio.CancelledError:
         if process.returncode is None:
             process.kill()
             await process.wait()
@@ -83,8 +73,16 @@ async def search_browser(executable, kind, topic, candidates, *, discovered=None
     prefix = b"ORBIS_AUTHOR_RESULTS "
     line = next((line for line in stdout.splitlines() if line.startswith(prefix)), None)
     if process.returncode or line is None:
-        raise RuntimeError("Ego Lite did not return browser results")
-    return json.loads(line[len(prefix):])
+        detail = stderr.decode("utf-8", errors="replace")[:500].strip()
+        message = "Ego Lite did not return browser results"
+        if detail:
+            message += f": {detail}"
+        raise WebSearchError("ego-browser", message, error_type="process", retryable=True)
+    try:
+        return json.loads(line[len(prefix):])
+    except json.JSONDecodeError as exc:
+        raise WebSearchError("ego-browser", "Ego Lite returned invalid JSON results",
+                             error_type="invalid_response") from exc
 
 
 def load_author_results(run):
@@ -118,6 +116,15 @@ async def follow_authors(run, papers, sources, bus, progress, browser=None):
     candidates = select_authors(papers)
     if not candidates:
         return []
+    errors = []
+    error_path = run.directory / "errors.json"
+
+    def record_error(kind, provider, exc, **details):
+        errors.append({"stage": "author_followup", "specialist": kind, "provider": provider,
+                       "status": "failed", "error_type": getattr(exc, "error_type", "provider"),
+                       "message": str(exc), "retryable": bool(getattr(exc, "retryable", False)),
+                       **details, "timestamp": utc_now()})
+        save_json(error_path, errors)
     bus.record(ResearchMessage("research.authors.selected", {"authors": candidates}, "author-follow-up"))
     progress(ResearchProgress(f"Selected {len(candidates)} authors for browser research.", "planning"))
     executable = shutil.which("ego-browser")
@@ -125,13 +132,12 @@ async def follow_authors(run, papers, sources, bus, progress, browser=None):
         progress("Author follow-up unavailable. Ego Lite was not found.")
         return load_author_results(run)
     known = {row["key"]: row for row in load_author_results(run)}
-    api_key = os.environ.get("TAVILY_API_KEY", "").strip() if browser is None else ""
-    discovery_method = "tavily" if api_key else "browser"
+    discovery_method = "ego-browser"
     pending = [candidate for candidate in candidates if candidate["key"] not in known
                or known[candidate["key"]]["paper_url"] != candidate["paper_url"]
                or known[candidate["key"]].get("related_paper_urls") != candidate["related_paper_urls"]
                or not known[candidate["key"]].get("profile_checked")
-               or known[candidate["key"]].get("discovery_method", "browser") != discovery_method
+               or known[candidate["key"]].get("discovery_method", "ego-browser") != discovery_method
                or known[candidate["key"]].get("incomplete")]
     if not pending:
         return list(known.values())
@@ -147,21 +153,11 @@ async def follow_authors(run, papers, sources, bus, progress, browser=None):
             run_browser = browser or search_browser
             args = (executable, assignment.payload["specialist"], assignment.payload["topic"],
                     assignment.payload["authors"])
-            if api_key:
-                progress(ResearchProgress(f"Searching Tavily for {kind} candidates.", "assignment"))
-                try:
-                    async with httpx.AsyncClient(timeout=10) as client:
-                        discovered = await discover_candidates(TavilySearch(client, api_key), *args[1:])
-                except (httpx.HTTPError, ValueError, KeyError, TypeError):
-                    progress("Tavily search could not complete. Checking known links.")
-                    discovery_incomplete = True
-                    discovered = {}
-                response = await run_browser(*args, discovered=discovered)
-            else:
-                response = await run_browser(*args)
-        except (OSError, RuntimeError, ValueError, TimeoutError):
-            progress(f"{kind.capitalize()} browser search could not complete.")
-            bus.record(ResearchMessage(f"research.{kind}.result", {"status": "failed"}, "author-follow-up"))
+            response = await run_browser(*args)
+        except (OSError, RuntimeError, ValueError, TimeoutError, WebSearchError) as exc:
+            record_error(kind, getattr(exc, "provider", "ego-browser"), exc)
+            progress(f"{kind.capitalize()} search failed: {exc}")
+            bus.record(ResearchMessage(f"research.{kind}.result", {"status": "failed", "error": str(exc)}, "author-follow-up"))
             return [], True
         matches = response["matches"] if isinstance(response, dict) else response
         blocked = response["blocked"] if isinstance(response, dict) else []
@@ -207,4 +203,6 @@ async def follow_authors(run, papers, sources, bus, progress, browser=None):
                                    "incomplete": blogs_incomplete or repos_incomplete}
     authors = list(known.values())
     save_json(run.directory / "sources" / "relevant-authors.json", authors)
+    if errors:
+        save_json(error_path, errors)
     return authors

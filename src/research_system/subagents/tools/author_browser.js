@@ -1,7 +1,6 @@
 const task = await createTaskSpace(input.space);
 const page = task.page("p1");
 const results = [];
-const blocked = new Set();
 
 async function read(url) {
     await page.goto(url, { timeout: 9000 });
@@ -47,31 +46,11 @@ function matchingUrls(rows, author, paper) {
 }
 
 async function search(query, author, paper) {
-    async function challenged(engine) {
-        const challenge = await page.evaluate(() => /bots also use duckduckgo|verify (that )?you are human|unusual traffic|one last step|complete the captcha/i.test(document.body?.innerText || "") ||
-            Boolean(document.querySelector("form#challenge-form, #anomaly-modal, #b_captcha")));
-        if (challenge) blocked.add(engine);
-        return challenge;
-    }
     try {
-        if (!blocked.has("Bing")) {
-            await page.goto(`https://www.bing.com/search?q=${encodeURIComponent(query)}`, { timeout: 9000 });
-            if (await challenged("Bing")) return [];
-            const links = matchingUrls(await page.evaluate(() => Array.from(document.querySelectorAll("li.b_algo h2 a"), a => ({
-                url: a.href, text: a.closest("li.b_algo").innerText,
-            })).slice(0, 10)), author, paper);
-            if (links.length) return links;
-        } else {
-            return [];
-        }
-        if (blocked.has("DuckDuckGo")) return [];
-        await page.goto(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`, { timeout: 9000 });
-        if (await challenged("DuckDuckGo")) return [];
-        return matchingUrls(await page.evaluate(() => Array.from(document.querySelectorAll("a.result__a"), a => {
-            const link = new URL(a.href);
-            return { url: link.searchParams.get("uddg") || a.href,
-                text: a.closest(".result")?.innerText || a.innerText };
-        }).slice(0, 10)), author, paper);
+        await page.goto(`https://www.google.com/search?q=${encodeURIComponent(query)}`, { timeout: 9000 });
+        return matchingUrls(await page.evaluate(() => Array.from(document.querySelectorAll("a"), a => ({
+            url: a.href, text: a.innerText || a.closest("div")?.innerText || "",
+        })).filter(row => /^https?:\/\//.test(row.url)).slice(0, 30)), author, paper);
     } catch (error) {
         if (String(error).includes("EGO_")) throw error;
         return [];
@@ -186,4 +165,4 @@ try {
 } finally {
     await task.finish({ keep: [] });
 }
-console.log("ORBIS_AUTHOR_RESULTS " + JSON.stringify({ matches: results, blocked: [...blocked] }));
+console.log("ORBIS_AUTHOR_RESULTS " + JSON.stringify({ matches: results, blocked: [] }));

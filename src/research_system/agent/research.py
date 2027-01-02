@@ -187,6 +187,27 @@ def make_plan(subject: str, parent: ResearchRun | None):
     return query, groups
 
 
+def plan_lanes(subject: str, topic: str, groups) -> list[dict]:
+    """Describe the evidence coverage expected from this run."""
+    text = f"{subject} {topic}".casefold()
+    lanes = []
+    if any(term in text for term in ("groot", "nvidia")):
+        lanes.append({"id": "groot_primary", "question": "What is publicly confirmed about NVIDIA GR00T?",
+                      "required_sources": ["original_paper", "official_company"], "status": "pending", "sources": [], "gaps": []})
+    if any(term in text for term in ("optimus", "tesla")):
+        lanes.append({"id": "optimus_primary", "question": "What is publicly confirmed about Tesla Optimus?",
+                      "required_sources": ["official_company", "technical_source"], "status": "pending", "sources": [], "gaps": []})
+    lanes.extend([
+        {"id": "control_architecture", "question": "How are high-level policy and low-level control divided?",
+         "required_sources": ["architecture_evidence"], "status": "pending", "sources": [], "gaps": []},
+        {"id": "training_and_deployment", "question": "What training data, simulation, and deployment methods are reported?",
+         "required_sources": ["technical_source"], "status": "pending", "sources": [], "gaps": []},
+        {"id": "implementations", "question": "Which public repositories or implementation artifacts exist?",
+         "required_sources": ["repository_or_explicit_gap"], "status": "pending", "sources": [], "gaps": []},
+    ])
+    return lanes
+
+
 async def collect(
     workspace: Workspace, run: ResearchRun, *, limit: int = 5, trace: bool = False,
     parent: ResearchRun | None = None, transport: httpx.AsyncBaseTransport | None = None,
@@ -254,6 +275,8 @@ async def collect(
     parent_id = parent.run_id if parent else None
     save_json(memory / "plan.json", {
         "subject": run.subject, "topic": topic, "parent_run_id": parent_id,
+        "planning_method": "lane-based evidence coverage",
+        "lanes": plan_lanes(run.subject, topic, groups),
         "tasks": previous_tasks + [{"task": asdict(task), "specialists": agents} for task, agents in groups],
     })
     workspace.write_manifest(run, sources)
@@ -294,17 +317,30 @@ async def collect(
                             evidence[key] = replace(evidence[key], authors=paper.authors, pdf_url=paper.pdf_url)
                         continue
                     evidence[key] = item
-                    name = hashlib.sha256(key.encode()).hexdigest()[:16]
-                    path = f"sources/{name}.md"
-                    description = item.summary or "Catalog metadata only."
-                    (run.directory / path).write_text(
-                        f"# {item.title}\n\nSource: {item.url}\n\n"
-                        f"Catalog: {item.source_type}\n\n{description}\n", encoding="utf-8",
-                    )
-                    sources.append(SourceRecord(
-                        item.title, item.url, item.source_type, path, utc_now(), "downloaded",
-                    ))
-                    accepted.append(path)
+                    if item.pdf_url:
+                        pdf_path = f"sources/{hashlib.sha256(item.pdf_url.encode()).hexdigest()[:16]}.pdf"
+                        try:
+                            response = await client.get(item.pdf_url)
+                            response.raise_for_status()
+                            (run.directory / pdf_path).write_bytes(response.content)
+                            source = SourceRecord(item.title, item.url, item.source_type,
+                                                  pdf_path, utc_now(), "downloaded")
+                        except (httpx.HTTPError, OSError) as exc:
+                            source = SourceRecord(item.title, item.url, item.source_type,
+                                                  pdf_path, utc_now(), "failed", str(exc))
+                    else:
+                        name = hashlib.sha256(key.encode()).hexdigest()[:16]
+                        path = f"sources/{name}.md"
+                        description = item.summary or "Catalog metadata only."
+                        (run.directory / path).write_text(
+                            f"# {item.title}\n\nSource: {item.url}\n\n"
+                            f"Catalog: {item.source_type}\n\n{description}\n", encoding="utf-8",
+                        )
+                        source = SourceRecord(
+                            item.title, item.url, item.source_type, path, utc_now(), "downloaded",
+                        )
+                    sources.append(source)
+                    accepted.append(source.local_path)
             checkpoints.append({
                 "task_id": task.task_id, "status": "evidence" if any(r.evidence for r in results) else "unresolved",
                 "accepted": accepted,
@@ -355,8 +391,14 @@ async def collect(
     status = "failed" if not any(source.status in {"downloaded", "recorded"} for source in sources) else (
         "partial" if unresolved else "completed"
     )
+    error_path = run.directory / "errors.json"
+    errors = json.loads(error_path.read_text(encoding="utf-8")) if error_path.is_file() else []
+    if errors and status == "completed":
+        status = "partial"
     save_json(run.directory / "search.json", {
         "status": status, "source_count": len(sources), "unresolved": unresolved,
+        "error_count": len(errors),
+        "author_followup": ({"status": "partial", "error_count": len(errors)} if errors else {"status": "completed"}),
         "catalog_pages_read": previous_stats.get("catalog_pages_read", 0)
         + sum(registry.get(name).pages_read for name in registry.names),
         "starting_pages_read": starting_pages,

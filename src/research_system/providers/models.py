@@ -299,12 +299,7 @@ def _select_api_url(base_url: str, requested_api: str) -> tuple[str, str]:
         raise ValueError(
             f"LLM_API={requested_api!r} conflicts with the URL suffix for {url_api!r}"
         )
-    api = requested_api or url_api
-    if not api:
-        raise ValueError(
-            "LLM_API must be set when LLM_BASE_URL has no /responses or "
-            "/chat/completions suffix"
-        )
+    api = requested_api or url_api or "responses"
     return base + _API_SUFFIXES[api], api
 
 
